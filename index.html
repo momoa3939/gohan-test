@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#FFFDF9">
+<title>ごはんどうしよ（試作）</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kosugi+Maru&family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#FFFDF9;color:#6B5646;font-family:'Kosugi Maru',sans-serif;font-size:15px;line-height:1.7}
+header{height:56px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid #EFE4D5}
+h1{margin:0;font-family:'Zen Maru Gothic',sans-serif;font-weight:700;font-size:18px}
+main{max-width:480px;margin:0 auto;padding:22px 20px 40px;display:flex;flex-direction:column;gap:22px}
+.msg{padding:14px 16px;border:1px solid #EFE4D5;border-radius:16px;background:#FFF}
+.msg b{display:block;font-family:'Zen Maru Gothic',sans-serif;font-size:17px}
+.field{display:flex;flex-direction:column;gap:8px}
+.label{font-size:14px}
+input{width:100%;height:48px;border:1px solid #E3D5C2;border-radius:12px;background:#FFF;padding:0 14px;font:inherit;font-size:16px;color:inherit}
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.photos figure{margin:0;text-align:center;font-size:13px}
+.photos img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;border:1px solid #EFE4D5}
+.none{height:64px;border:1px solid #E3D5C2;border-radius:14px;background:#F8F1E6;display:flex;align-items:center;justify-content:center;font-size:14px}
+button{font:inherit;color:inherit;cursor:pointer}
+.main-btn{height:54px;border:0;border-radius:27px;background:#F6CF68;color:#4F3E31;font-family:'Zen Maru Gothic',sans-serif;font-weight:700;font-size:17px}
+.sub-btn{height:50px;border:1px solid #E3D5C2;border-radius:25px;background:#FFF}
+.raw{border-top:1px solid #EFE4D5;padding-top:18px;display:flex;flex-direction:column;gap:12px}
+.raw h2{margin:0;font-family:'Zen Maru Gothic',sans-serif;font-size:16px}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px}
+</style>
+</head>
+<body>
+<header><h1>レシピの登録（試作）</h1></header>
+<main>
+  <div class="msg" role="status"><b id="stTitle">準備しています…</b><span id="stText"></span></div>
+  <button id="install" class="main-btn" type="button" hidden>ホーム画面に追加する</button>
+
+  <div class="field"><label class="label" for="lk">リンク</label><input id="lk" type="url" placeholder="https://"></div>
+  <div class="field"><span class="label">写真・スクショ（3枚まで）</span>
+    <div id="noPhoto" class="none">まだ届いていません</div>
+    <div id="photos" class="photos" hidden></div></div>
+  <div class="field"><label class="label" for="nm">料理名</label><input id="nm" type="text"></div>
+
+  <section class="raw" id="raw" hidden>
+    <h2>届いた内容（確認用）</h2>
+    <pre id="rawText"></pre>
+    <button id="copy" class="sub-btn" type="button">確認用の内容をコピー</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (t, s) => { $('stTitle').textContent = t; $('stText').textContent = s; };
+const installed = matchMedia('(display-mode: standalone)').matches;
+
+// ---- 届いたものを読む ----
+function loadShare() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('gohan-share-test', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('share');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const get = db.transaction('share').objectStore('share').get('latest');
+      get.onsuccess = () => { db.close(); resolve(get.result); };
+      get.onerror = () => { db.close(); reject(get.error); };
+    };
+  });
+}
+
+// リンクは「url」ではなく文章の中に入って届くことが多いので、両方から探す
+function pick(d) {
+  const re = /https?:\/\/[^\s"'<>「」『』（）【】、。]+/;
+  const link = ((d.url + '\n' + d.text + '\n' + d.title).match(re) || [''])[0];
+  const clean = (s) => s.split('\n').map((l) => l.replace(new RegExp(re, 'g'), '').trim()).find(Boolean) || '';
+  return { link, name: clean(d.title) || clean(d.text) };
+}
+
+function show(d) {
+  const p = pick(d);
+  $('lk').value = p.link;
+  $('nm').value = p.name;
+  $('photos').textContent = '';
+  d.photos.forEach((ph, i) => {
+    const fig = document.createElement('figure');
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(new Blob([ph.data], { type: ph.type }));
+    img.alt = (i + 1) + '枚目の写真';
+    const cap = document.createElement('figcaption');
+    cap.textContent = i === 0 ? '表紙' : (i + 1) + '枚目';
+    fig.append(img, cap);
+    $('photos').append(fig);
+  });
+  $('photos').hidden = !d.photos.length;
+  $('noPhoto').hidden = !!d.photos.length;
+  $('rawText').textContent = [
+    '届いた時刻：' + new Date(d.time).toLocaleString('ja-JP'),
+    'title：' + (d.title || '（なし）'),
+    'text：' + (d.text || '（なし）'),
+    'url：' + (d.url || '（なし）'),
+    '写真：' + d.photoCount + '枚' + d.photos.map((x) => '\n　' + x.type + ' ' + Math.round(x.size / 1024) + 'KB').join('')
+  ].join('\n');
+  $('raw').hidden = false;
+}
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('rawText').textContent); $('copy').textContent = 'コピーしました'; }
+  catch { $('copy').textContent = 'コピーできませんでした'; }
+  setTimeout(() => { $('copy').textContent = '確認用の内容をコピー'; }, 2000);
+};
+
+// ---- ホーム画面への追加 ----
+let promptEvent = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); promptEvent = e; $('install').hidden = false; });
+$('install').onclick = async () => {
+  if (!promptEvent) return;
+  const ev = promptEvent; promptEvent = null; $('install').hidden = true;
+  ev.prompt();
+};
+addEventListener('appinstalled', () => {
+  $('install').hidden = true;
+  say('追加できました', 'ホーム画面の「ごはん試作」から、一度開いてください。');
+});
+
+// ---- はじまり ----
+(async () => {
+  const shared = new URLSearchParams(location.search).get('shared');
+  if (!('serviceWorker' in navigator)) {
+    say('ここでは試せません', 'Chromeで開いてください。'); return;
+  }
+  try {
+    await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    await navigator.serviceWorker.ready;
+  } catch (e) {
+    say('準備できませんでした', 'sw.js が入っているか確認してください。（' + e.message + '）'); return;
+  }
+  try {
+    const d = await loadShare();
+    if (d) show(d);
+    if (shared === 'error') {
+      say('受け取れませんでした', '共有は届きましたが、中身を読めませんでした。');
+    } else if (shared && d) {
+      const extra = d.photoCount > 3 ? '写真は' + d.photoCount + '枚のうち、最初の3枚だけ入れました。' : '';
+      say('届きました', extra + '下の内容が合っているか見てください。');
+    } else if (installed) {
+      say('準備できました', 'Chromeなどの「共有」から「ごはん試作」を選んでください。');
+    } else {
+      say('まずホーム画面に追加してください', '追加すると、「共有」の一覧に「ごはん試作」が出ます。');
+    }
+  } catch (e) {
+    say('読み込めませんでした', e.message);
+  }
+})();
+</script>
+</body>
+</html>
